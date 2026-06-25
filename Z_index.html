@@ -1,0 +1,1350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Glassmorphism 3D Card – Accelerometer Tilt</title>
+    <style>
+        :root {
+            --bg: #0a0a14;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: var(--bg);
+            font-family: 'Segoe UI', 'Inter', 'Helvetica Neue', sans-serif;
+            cursor: crosshair;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        .vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 10;
+            background: radial-gradient(ellipse at center,
+                    transparent 55%,
+                    rgba(0, 0, 0, 0.35) 80%,
+                    rgba(0, 0, 0, 0.65) 100%);
+            transition: opacity 0.8s ease;
+        }
+
+        #three-canvas-container {
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            display: block;
+        }
+
+        #three-canvas-container canvas {
+            display: block;
+        }
+
+        .status-indicator {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            pointer-events: none;
+            font-size: 0.75rem;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.5);
+            transition: all 0.6s ease;
+            text-align: center;
+        }
+
+        .status-indicator.active {
+            color: rgba(255, 255, 255, 0.85);
+            text-shadow: 0 0 20px rgba(180, 200, 255, 0.6);
+        }
+
+        .pulse-ring {
+            position: fixed;
+            pointer-events: none;
+            z-index: 15;
+            border-radius: 50%;
+            border: 2px solid rgba(255, 255, 255, 0.7);
+            opacity: 0;
+            width: 0;
+            height: 0;
+            transform: translate(-50%, -50%);
+            animation: none;
+            box-shadow: 0 0 15px rgba(180, 200, 255, 0.5),
+                0 0 40px rgba(140, 160, 255, 0.25);
+        }
+
+        .pulse-ring.fire {
+            animation: pulseExpand 0.9s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+        }
+
+        @keyframes pulseExpand {
+            0% {
+                width: 0;
+                height: 0;
+                opacity: 0.9;
+            }
+            40% {
+                opacity: 0.6;
+            }
+            100% {
+                width: 180px;
+                height: 180px;
+                opacity: 0;
+            }
+        }
+
+        /* Motion toggle button */
+        .motion-btn {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 30;
+            background: rgba(20, 20, 40, 0.55);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1.5px solid rgba(255, 255, 255, 0.25);
+            border-radius: 40px;
+            padding: 10px 18px;
+            color: white;
+            font-size: 0.85rem;
+            letter-spacing: 0.04em;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+            transition: all 0.3s ease;
+            pointer-events: auto;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .motion-btn.active {
+            background: rgba(100, 140, 255, 0.35);
+            border-color: rgba(180, 200, 255, 0.6);
+            box-shadow: 0 0 25px rgba(100, 160, 255, 0.5);
+        }
+
+        .motion-btn:active {
+            transform: scale(0.94);
+        }
+
+        @media (max-width: 768px) {
+            .status-indicator {
+                bottom: 20px;
+                font-size: 0.65rem;
+                letter-spacing: 0.1em;
+            }
+            .motion-btn {
+                padding: 8px 14px;
+                font-size: 0.75rem;
+                top: 12px;
+                right: 12px;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .status-indicator {
+                bottom: 14px;
+                font-size: 0.6rem;
+                letter-spacing: 0.08em;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="three-canvas-container"></div>
+    <div class="vignette"></div>
+    <div class="pulse-ring" id="pulse-ring"></div>
+    <div class="status-indicator" id="status-indicator">
+        ✦ hover to explore ✦
+    </div>
+    <button class="motion-btn" id="motion-toggle">
+        <span>📳</span> <span id="motion-label">Motion OFF</span>
+    </button>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // ─────────────────────────────────────
+        // DOM REFERENCES
+        // ─────────────────────────────────────
+        const container = document.getElementById('three-canvas-container');
+        const pulseRing = document.getElementById('pulse-ring');
+        const statusIndicator = document.getElementById('status-indicator');
+        const vignetteOverlay = document.querySelector('.vignette');
+        const motionToggleBtn = document.getElementById('motion-toggle');
+        const motionLabel = document.getElementById('motion-label');
+
+        // ─────────────────────────────────────
+        // GLOBAL STATE
+        // ─────────────────────────────────────
+        let isFollowing = false;
+        let mouseNormalized = { x: 0, y: 0 };
+        let mouseTarget = { x: 0, y: 0 };
+        let mouseSmooth = { x: 0, y: 0 };
+        let mouseOnCanvas = false;
+
+        // Accelerometer state
+        let motionEnabled = false;
+        let orientationPermissionGranted = false;
+        let orientationActive = false;
+        let orientationRaw = { gamma: 0, beta: 0 }; // current raw values
+        let orientationCalibration = { gamma: 0, beta: 0 };
+        let orientationTarget = { x: 0, y: 0 }; // mapped -1..1
+        let orientationSmooth = { x: 0, y: 0 };
+
+        // Card elements
+        let cardGroup;
+        let buttonPlane;
+        let buttonTextureCanvas;
+        let buttonTexture;
+        let buttonMaterial;
+        let contentPlane;
+        let contentTextureCanvas;
+        let contentTexture;
+        let contentMaterial;
+        let bgPlane;
+        let bgTextureCanvas;
+        let bgTexture;
+        let bgMaterial;
+        let groundPlane;
+        let directionalLight;
+        let shadowCameraHelperVisible = false;
+
+        const animationState = {
+            floatOffset: 0,
+            floatSpeed: 0.6,
+            floatAmplitude: 0.0,
+            tiltAmountX: 0,
+            tiltAmountY: 0,
+            targetTiltX: 0,
+            targetTiltY: 0,
+            shiftX: 0,
+            shiftY: 0,
+            targetShiftX: 0,
+            targetShiftY: 0,
+            time: 0,
+            lastClickTime: 0,
+            cardHoverBoost: 0,
+            targetHoverBoost: 0,
+        };
+
+        // ─────────────────────────────────────
+        // THREE.JS SETUP
+        // ─────────────────────────────────────
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color('#0d0d22');
+        scene.fog = new THREE.Fog('#0d0d22', 6, 28);
+
+        const renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            alpha: false,
+            powerPreference: 'high-performance',
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.2;
+        container.appendChild(renderer.domElement);
+
+        const camera = new THREE.PerspectiveCamera(
+            42,
+            window.innerWidth / window.innerHeight,
+            0.5,
+            50
+        );
+        camera.position.set(0, 2.8, 7.5);
+        camera.lookAt(0, 1.6, 0);
+
+        // ─────────────────────────────────────
+        // LIGHTING SETUP
+        // ─────────────────────────────────────
+        const ambientLight = new THREE.AmbientLight('#8899cc', 1.4);
+        scene.add(ambientLight);
+
+        const hemisphereLight = new THREE.HemisphereLight('#aaccff', '#223344', 0.9);
+        scene.add(hemisphereLight);
+
+        directionalLight = new THREE.DirectionalLight('#ffffff', 4.5);
+        directionalLight.position.set(5, 10, 3);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        directionalLight.shadow.camera.near = 0.5;
+        directionalLight.shadow.camera.far = 40;
+        directionalLight.shadow.camera.left = -8;
+        directionalLight.shadow.camera.right = 8;
+        directionalLight.shadow.camera.top = 8;
+        directionalLight.shadow.camera.bottom = -2;
+        directionalLight.shadow.bias = -0.00025;
+        directionalLight.shadow.normalBias = 0.015;
+        directionalLight.shadow.radius = 2.5;
+        scene.add(directionalLight);
+
+        const rimLight = new THREE.DirectionalLight('#8899dd', 1.6);
+        rimLight.position.set(-2, 3, -3);
+        scene.add(rimLight);
+
+        const bounceLight = new THREE.DirectionalLight('#556688', 1.0);
+        bounceLight.position.set(0, -0.5, 1);
+        scene.add(bounceLight);
+
+        // ─────────────────────────────────────
+        // GROUND PLANE
+        // ─────────────────────────────────────
+        const groundGeometry = new THREE.PlaneGeometry(25, 25);
+        const groundMaterial = new THREE.MeshStandardMaterial({
+            color: '#1a1a30',
+            roughness: 0.55,
+            metalness: 0.15,
+        });
+        groundPlane = new THREE.Mesh(groundGeometry, groundMaterial);
+        groundPlane.rotation.x = -Math.PI / 2;
+        groundPlane.position.y = -0.6;
+        groundPlane.receiveShadow = true;
+        groundPlane.name = 'ground';
+        scene.add(groundPlane);
+
+        const gridAccentGeometry = new THREE.PlaneGeometry(18, 18);
+        const gridAccentCanvas = document.createElement('canvas');
+        gridAccentCanvas.width = 512;
+        gridAccentCanvas.height = 512;
+        const gctx = gridAccentCanvas.getContext('2d');
+        gctx.fillStyle = 'rgba(30,30,55,0.9)';
+        gctx.fillRect(0, 0, 512, 512);
+        gctx.strokeStyle = 'rgba(255,255,255,0.04)';
+        gctx.lineWidth = 1;
+        const gridSpacing = 32;
+        for (let i = gridSpacing; i < 512; i += gridSpacing) {
+            gctx.beginPath();
+            gctx.moveTo(i, 0);
+            gctx.lineTo(i, 512);
+            gctx.stroke();
+            gctx.beginPath();
+            gctx.moveTo(0, i);
+            gctx.lineTo(512, i);
+            gctx.stroke();
+        }
+        gctx.strokeStyle = 'rgba(255,255,255,0.03)';
+        gctx.lineWidth = 1.5;
+        for (let r = 60; r < 380; r += 80) {
+            gctx.beginPath();
+            gctx.arc(256, 256, r, 0, Math.PI * 2);
+            gctx.stroke();
+        }
+        const gridAccentTexture = new THREE.CanvasTexture(gridAccentCanvas);
+        gridAccentTexture.wrapS = THREE.ClampToEdgeWrapping;
+        gridAccentTexture.wrapT = THREE.ClampToEdgeWrapping;
+        gridAccentTexture.colorSpace = THREE.SRGBColorSpace;
+        const gridAccentMaterial = new THREE.MeshBasicMaterial({
+            map: gridAccentTexture,
+            transparent: true,
+            opacity: 0.5,
+            depthWrite: false,
+        });
+        const gridAccentPlane = new THREE.Mesh(gridAccentGeometry, gridAccentMaterial);
+        gridAccentPlane.rotation.x = -Math.PI / 2;
+        gridAccentPlane.position.y = -0.58;
+        gridAccentPlane.receiveShadow = false;
+        gridAccentPlane.name = 'gridAccent';
+        scene.add(gridAccentPlane);
+
+        // ─────────────────────────────────────
+        // PARTICLE DUST
+        // ─────────────────────────────────────
+        const dustParticlesCount = 80;
+        const dustGeometry = new THREE.BufferGeometry();
+        const dustPositions = new Float32Array(dustParticlesCount * 3);
+        const dustSizes = new Float32Array(dustParticlesCount);
+        for (let i = 0; i < dustParticlesCount; i++) {
+            dustPositions[i * 3] = (Math.random() - 0.5) * 14;
+            dustPositions[i * 3 + 1] = Math.random() * 5 + 0.2;
+            dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 10;
+            dustSizes[i] = Math.random() * 0.03 + 0.008;
+        }
+        dustGeometry.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+        dustGeometry.setAttribute('size', new THREE.BufferAttribute(dustSizes, 1));
+        const dustMaterial = new THREE.PointsMaterial({
+            color: '#aaccff',
+            size: 0.025,
+            transparent: true,
+            opacity: 0.5,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+        });
+        const dustParticles = new THREE.Points(dustGeometry, dustMaterial);
+        dustParticles.name = 'dust';
+        scene.add(dustParticles);
+
+        // ─────────────────────────────────────
+        // CANVAS TEXTURE GENERATION FUNCTIONS
+        // ─────────────────────────────────────
+        const CANVAS_WIDTH = 512;
+        const CANVAS_HEIGHT = 640;
+        const CORNER_RADIUS = 44;
+
+        function drawRoundedRectPath(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.arcTo(x + w, y, x + w, y + r, r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+            ctx.lineTo(x + r, y + h);
+            ctx.arcTo(x, y + h, x, y + h - r, r);
+            ctx.lineTo(x, y + r);
+            ctx.arcTo(x, y, x + r, y, r);
+            ctx.closePath();
+        }
+
+        function createBackgroundTexture() {
+            bgTextureCanvas = document.createElement('canvas');
+            bgTextureCanvas.width = CANVAS_WIDTH;
+            bgTextureCanvas.height = CANVAS_HEIGHT;
+            const ctx = bgTextureCanvas.getContext('2d');
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            ctx.save();
+            drawRoundedRectPath(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, CORNER_RADIUS);
+            ctx.clip();
+
+            const glassGradient = ctx.createLinearGradient(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            glassGradient.addColorStop(0, 'rgba(255,255,255,0.22)');
+            glassGradient.addColorStop(0.35, 'rgba(255,255,255,0.14)');
+            glassGradient.addColorStop(0.65, 'rgba(255,255,255,0.10)');
+            glassGradient.addColorStop(1, 'rgba(255,255,255,0.17)');
+            ctx.fillStyle = glassGradient;
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            ctx.fillStyle = 'rgba(255,255,255,0.03)';
+            for (let i = 0; i < 200; i++) {
+                const nx = Math.random() * CANVAS_WIDTH;
+                const ny = Math.random() * CANVAS_HEIGHT;
+                const nr = Math.random() * 30 + 5;
+                ctx.beginPath();
+                ctx.arc(nx, ny, nr, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            const highlightGradient = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT * 0.35);
+            highlightGradient.addColorStop(0, 'rgba(255,255,255,0.25)');
+            highlightGradient.addColorStop(1, 'rgba(255,255,255,0.0)');
+            ctx.fillStyle = highlightGradient;
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT * 0.35);
+
+            const sheenGradient = ctx.createLinearGradient(
+                -CANVAS_WIDTH * 0.3,
+                -CANVAS_HEIGHT * 0.3,
+                CANVAS_WIDTH * 1.2,
+                CANVAS_HEIGHT * 1.2
+            );
+            sheenGradient.addColorStop(0, 'rgba(255,255,255,0.0)');
+            sheenGradient.addColorStop(0.45, 'rgba(255,255,255,0.0)');
+            sheenGradient.addColorStop(0.55, 'rgba(255,255,255,0.08)');
+            sheenGradient.addColorStop(0.65, 'rgba(255,255,255,0.0)');
+            sheenGradient.addColorStop(1, 'rgba(255,255,255,0.0)');
+            ctx.fillStyle = sheenGradient;
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            ctx.restore();
+
+            ctx.save();
+            drawRoundedRectPath(ctx, 1, 1, CANVAS_WIDTH - 2, CANVAS_HEIGHT - 2, CORNER_RADIUS - 1);
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 2.5;
+            ctx.shadowColor = 'rgba(200,220,255,0.5)';
+            ctx.shadowBlur = 12;
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            drawRoundedRectPath(ctx, 5, 5, CANVAS_WIDTH - 10, CANVAS_HEIGHT - 10, CORNER_RADIUS - 5);
+            ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.restore();
+
+            return bgTextureCanvas;
+        }
+
+        function createContentTexture() {
+            contentTextureCanvas = document.createElement('canvas');
+            contentTextureCanvas.width = CANVAS_WIDTH;
+            contentTextureCanvas.height = CANVAS_HEIGHT;
+            const ctx = contentTextureCanvas.getContext('2d');
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            const circleCX = CANVAS_WIDTH / 2;
+            const circleCY = 155;
+            const circleR = 88;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(circleCX, circleCY, circleR + 8, 0, Math.PI * 2);
+            const glowGradient = ctx.createRadialGradient(circleCX, circleCY, circleR - 5, circleCX, circleCY, circleR + 14);
+            glowGradient.addColorStop(0, 'rgba(200,220,255,0.0)');
+            glowGradient.addColorStop(0.5, 'rgba(200,220,255,0.25)');
+            glowGradient.addColorStop(1, 'rgba(200,220,255,0.0)');
+            ctx.fillStyle = glowGradient;
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(circleCX, circleCY, circleR, 0, Math.PI * 2);
+            ctx.clip();
+
+            const avatarGrad = ctx.createLinearGradient(circleCX - circleR, circleCY - circleR, circleCX + circleR, circleCY + circleR);
+            avatarGrad.addColorStop(0, '#6677cc');
+            avatarGrad.addColorStop(0.5, '#8b9de0');
+            avatarGrad.addColorStop(1, '#5566bb');
+            ctx.fillStyle = avatarGrad;
+            ctx.fillRect(circleCX - circleR, circleCY - circleR, circleR * 2, circleR * 2);
+
+            ctx.fillStyle = 'rgba(255,255,255,0.35)';
+            ctx.beginPath();
+            ctx.arc(circleCX, circleCY - 18, 28, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(circleCX, circleCY + 30, 44, Math.PI, 0);
+            ctx.fill();
+
+            ctx.fillStyle = 'rgba(255,255,255,0.7)';
+            ctx.beginPath();
+            ctx.arc(circleCX - 18, circleCY - 22, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(circleCX + 18, circleCY - 22, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(circleCX, circleCY, circleR, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+            ctx.lineWidth = 3.5;
+            ctx.shadowColor = 'rgba(200,220,255,0.5)';
+            ctx.shadowBlur = 10;
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(255,255,255,0.92)';
+            ctx.font = 'bold 38px "Segoe UI","Inter","Helvetica Neue",sans-serif';
+            ctx.textAlign = 'center';
+            ctx.shadowColor = 'rgba(0,0,0,0.25)';
+            ctx.shadowBlur = 4;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 1;
+            ctx.fillText('Alexandra Chen', circleCX, 305);
+            ctx.restore();
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(255,255,255,0.7)';
+            ctx.font = '20px "Segoe UI","Inter","Helvetica Neue",sans-serif';
+            ctx.textAlign = 'center';
+            ctx.shadowColor = 'rgba(0,0,0,0.2)';
+            ctx.shadowBlur = 2;
+            ctx.fillText('+1 (555) 204•9876', circleCX, 345);
+            ctx.restore();
+
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(80, 375);
+            ctx.lineTo(CANVAS_WIDTH - 80, 375);
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(255,255,255,0.5)';
+            ctx.font = '15px "Segoe UI","Inter","Helvetica Neue",sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Creative Director • Digital Artist', circleCX, 405);
+            ctx.restore();
+
+            return contentTextureCanvas;
+        }
+
+        function createButtonTexture(following) {
+            buttonTextureCanvas = document.createElement('canvas');
+            buttonTextureCanvas.width = CANVAS_WIDTH;
+            buttonTextureCanvas.height = CANVAS_HEIGHT;
+            const ctx = buttonTextureCanvas.getContext('2d');
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            const btnX = 76;
+            const btnY = 450;
+            const btnW = CANVAS_WIDTH - 152;
+            const btnH = 62;
+            const btnR = 31;
+
+            ctx.save();
+            drawRoundedRectPath(ctx, btnX + 2, btnY + 3, btnW, btnH, btnR);
+            ctx.fillStyle = 'rgba(0,0,0,0.3)';
+            ctx.shadowColor = 'rgba(0,0,0,0.35)';
+            ctx.shadowBlur = 14;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 4;
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            drawRoundedRectPath(ctx, btnX, btnY, btnW, btnH, btnR);
+            if (following) {
+                const btnGrad = ctx.createLinearGradient(0, btnY, 0, btnY + btnH);
+                btnGrad.addColorStop(0, 'rgba(180,180,200,0.5)');
+                btnGrad.addColorStop(0.5, 'rgba(150,150,175,0.4)');
+                btnGrad.addColorStop(1, 'rgba(130,130,160,0.5)');
+                ctx.fillStyle = btnGrad;
+            } else {
+                const btnGrad = ctx.createLinearGradient(0, btnY, 0, btnY + btnH);
+                btnGrad.addColorStop(0, 'rgba(140,170,255,0.6)');
+                btnGrad.addColorStop(0.5, 'rgba(110,145,240,0.5)');
+                btnGrad.addColorStop(1, 'rgba(90,125,225,0.6)');
+                ctx.fillStyle = btnGrad;
+            }
+            ctx.fill();
+
+            const innerHighlight = ctx.createLinearGradient(0, btnY, 0, btnY + btnH * 0.5);
+            innerHighlight.addColorStop(0, 'rgba(255,255,255,0.3)');
+            innerHighlight.addColorStop(1, 'rgba(255,255,255,0.0)');
+            ctx.fillStyle = innerHighlight;
+            drawRoundedRectPath(ctx, btnX + 2, btnY + 2, btnW - 4, btnH * 0.6, btnR - 2);
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+            ctx.lineWidth = 2;
+            ctx.shadowColor = 'rgba(200,220,255,0.4)';
+            ctx.shadowBlur = 8;
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(255,255,255,0.95)';
+            ctx.font = 'bold 22px "Segoe UI","Inter","Helvetica Neue",sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.shadowColor = 'rgba(0,0,0,0.3)';
+            ctx.shadowBlur = 3;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 1;
+            const label = following ? '✓  Following' : '+  Follow';
+            ctx.fillText(label, CANVAS_WIDTH / 2, btnY + btnH / 2);
+            ctx.restore();
+
+            const iconCX = following ? CANVAS_WIDTH / 2 - 58 : CANVAS_WIDTH / 2 - 50;
+            const iconCY = btnY + btnH / 2;
+            const iconR = 12;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(iconCX, iconCY, iconR, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.restore();
+
+            return buttonTextureCanvas;
+        }
+
+        // ─────────────────────────────────────
+        // INITIAL TEXTURE CREATION
+        // ─────────────────────────────────────
+        createBackgroundTexture();
+        createContentTexture();
+        createButtonTexture(false);
+
+        bgTexture = new THREE.CanvasTexture(bgTextureCanvas);
+        bgTexture.colorSpace = THREE.SRGBColorSpace;
+        bgTexture.minFilter = THREE.LinearMipmapLinearFilter;
+        bgTexture.magFilter = THREE.LinearFilter;
+        bgTexture.generateMipmaps = true;
+
+        contentTexture = new THREE.CanvasTexture(contentTextureCanvas);
+        contentTexture.colorSpace = THREE.SRGBColorSpace;
+        contentTexture.minFilter = THREE.LinearMipmapLinearFilter;
+        contentTexture.magFilter = THREE.LinearFilter;
+        contentTexture.generateMipmaps = true;
+
+        buttonTexture = new THREE.CanvasTexture(buttonTextureCanvas);
+        buttonTexture.colorSpace = THREE.SRGBColorSpace;
+        buttonTexture.minFilter = THREE.LinearMipmapLinearFilter;
+        buttonTexture.magFilter = THREE.LinearFilter;
+        buttonTexture.generateMipmaps = true;
+
+        // ─────────────────────────────────────
+        // CARD GROUP CONSTRUCTION
+        // ─────────────────────────────────────
+        cardGroup = new THREE.Group();
+        cardGroup.name = 'cardGroup';
+        cardGroup.position.set(0, 1.7, 0);
+
+        const cardWidth = 2.6;
+        const cardHeight = 3.25;
+
+        const bgGeometry = new THREE.PlaneGeometry(cardWidth, cardHeight);
+        bgMaterial = new THREE.MeshStandardMaterial({
+            map: bgTexture,
+            transparent: true,
+            opacity: 0.92,
+            roughness: 0.3,
+            metalness: 0.05,
+            alphaTest: 0.05,
+            depthWrite: true,
+            side: THREE.DoubleSide,
+        });
+        bgPlane = new THREE.Mesh(bgGeometry, bgMaterial);
+        bgPlane.position.z = 0;
+        bgPlane.castShadow = true;
+        bgPlane.receiveShadow = true;
+        bgPlane.name = 'bgPlane';
+        cardGroup.add(bgPlane);
+
+        const contentGeometry = new THREE.PlaneGeometry(cardWidth, cardHeight);
+        contentMaterial = new THREE.MeshStandardMaterial({
+            map: contentTexture,
+            transparent: true,
+            opacity: 0.9,
+            roughness: 0.35,
+            metalness: 0.02,
+            alphaTest: 0.02,
+            depthWrite: true,
+            side: THREE.DoubleSide,
+        });
+        contentPlane = new THREE.Mesh(contentGeometry, contentMaterial);
+        contentPlane.position.z = 0.15;
+        contentPlane.castShadow = true;
+        contentPlane.receiveShadow = false;
+        contentPlane.name = 'contentPlane';
+        cardGroup.add(contentPlane);
+
+        const buttonGeometry = new THREE.PlaneGeometry(cardWidth, cardHeight);
+        buttonMaterial = new THREE.MeshStandardMaterial({
+            map: buttonTexture,
+            transparent: true,
+            opacity: 0.9,
+            roughness: 0.3,
+            metalness: 0.03,
+            alphaTest: 0.02,
+            depthWrite: true,
+            side: THREE.DoubleSide,
+        });
+        buttonPlane = new THREE.Mesh(buttonGeometry, buttonMaterial);
+        buttonPlane.position.z = 0.3;
+        buttonPlane.castShadow = true;
+        buttonPlane.receiveShadow = false;
+        buttonPlane.name = 'buttonPlane';
+        cardGroup.add(buttonPlane);
+
+        scene.add(cardGroup);
+
+        // ─────────────────────────────────────
+        // RAYCASTER FOR BUTTON INTERACTION
+        // ─────────────────────────────────────
+        const raycaster = new THREE.Raycaster();
+        raycaster.far = 15;
+        const mouseNDC = new THREE.Vector2();
+
+        function isClickOnButton(uv) {
+            const uMin = 0.14;
+            const uMax = 0.86;
+            const vMin = 0.19;
+            const vMax = 0.31;
+            return (
+                uv.x >= uMin &&
+                uv.x <= uMax &&
+                uv.y >= vMin &&
+                uv.y <= vMax
+            );
+        }
+
+        function raycastButton(normalizedX, normalizedY) {
+            mouseNDC.set(normalizedX, normalizedY);
+            raycaster.setFromCamera(mouseNDC, camera);
+            const intersects = raycaster.intersectObject(buttonPlane, false);
+            if (intersects.length > 0) {
+                const uv = intersects[0].uv;
+                if (uv && isClickOnButton(uv)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // ─────────────────────────────────────
+        // BUTTON TOGGLE FUNCTION
+        // ─────────────────────────────────────
+        function toggleFollow() {
+            isFollowing = !isFollowing;
+            updateButtonAppearance();
+            updateStatusIndicator();
+            spawnClickParticles();
+            return isFollowing;
+        }
+
+        function updateButtonAppearance() {
+            createButtonTexture(isFollowing);
+            buttonTexture.dispose();
+            buttonTexture = new THREE.CanvasTexture(buttonTextureCanvas);
+            buttonTexture.colorSpace = THREE.SRGBColorSpace;
+            buttonTexture.minFilter = THREE.LinearMipmapLinearFilter;
+            buttonTexture.magFilter = THREE.LinearFilter;
+            buttonTexture.generateMipmaps = true;
+            buttonMaterial.map = buttonTexture;
+            buttonMaterial.needsUpdate = true;
+
+            const originalOpacity = buttonMaterial.opacity;
+            buttonMaterial.opacity = 1;
+            buttonMaterial.emissive = new THREE.Color(isFollowing ? '#334466' : '#445588');
+            buttonMaterial.emissiveIntensity = 0.4;
+            setTimeout(() => {
+                buttonMaterial.opacity = originalOpacity;
+                buttonMaterial.emissive = new THREE.Color('#000000');
+                buttonMaterial.emissiveIntensity = 0;
+            }, 250);
+        }
+
+        function updateStatusIndicator() {
+            if (isFollowing) {
+                statusIndicator.textContent = '✦ now following ✦';
+                statusIndicator.classList.add('active');
+            } else {
+                statusIndicator.textContent = motionEnabled ? '✦ tilt your phone ✦' : '✦ hover to explore ✦';
+                statusIndicator.classList.remove('active');
+            }
+            statusIndicator.style.transform = 'translateX(-50%) scale(1.15)';
+            setTimeout(() => {
+                statusIndicator.style.transform = 'translateX(-50%) scale(1)';
+            }, 200);
+        }
+
+        function spawnClickParticles() {
+            const cardScreenPos = new THREE.Vector3();
+            cardGroup.getWorldPosition(cardScreenPos);
+            cardScreenPos.project(camera);
+            const sx = (cardScreenPos.x * 0.5 + 0.5) * window.innerWidth;
+            const sy = (-cardScreenPos.y * 0.5 + 0.5) * window.innerHeight;
+
+            pulseRing.style.left = sx + 'px';
+            pulseRing.style.top = sy + 'px';
+            pulseRing.classList.remove('fire');
+            void pulseRing.offsetWidth;
+            pulseRing.classList.add('fire');
+
+            for (let i = 1; i <= 3; i++) {
+                setTimeout(() => {
+                    const ringClone = pulseRing.cloneNode();
+                    ringClone.style.left = (sx + (Math.random() - 0.5) * 40) + 'px';
+                    ringClone.style.top = (sy + (Math.random() - 0.5) * 40) + 'px';
+                    ringClone.classList.remove('fire');
+                    void ringClone.offsetWidth;
+                    ringClone.classList.add('fire');
+                    ringClone.style.animationDuration = (0.7 + Math.random() * 0.5) + 's';
+                    document.body.appendChild(ringClone);
+                    setTimeout(() => ringClone.remove(), 1200);
+                }, i * 80);
+            }
+        }
+
+        // ─────────────────────────────────────
+        // ACCELEROMETER / DEVICE ORIENTATION
+        // ─────────────────────────────────────
+        function getScreenOrientationAngle() {
+            if (window.screen && window.screen.orientation && window.screen.orientation.angle !== undefined) {
+                return window.screen.orientation.angle;
+            }
+            return window.orientation || 0;
+        }
+
+        function applyOrientationTransform(gamma, beta) {
+            const angle = getScreenOrientationAngle();
+            let effectiveGamma, effectiveBeta;
+            if (angle === 0) {
+                effectiveGamma = gamma;
+                effectiveBeta = beta;
+            } else if (angle === 90) {
+                effectiveGamma = -beta;
+                effectiveBeta = gamma;
+            } else if (angle === 180) {
+                effectiveGamma = -gamma;
+                effectiveBeta = -beta;
+            } else if (angle === -90 || angle === 270) {
+                effectiveGamma = beta;
+                effectiveBeta = -gamma;
+            } else {
+                // fallback for uncommon angles
+                const rad = (angle * Math.PI) / 180;
+                effectiveGamma = gamma * Math.cos(rad) - beta * Math.sin(rad);
+                effectiveBeta = gamma * Math.sin(rad) + beta * Math.cos(rad);
+            }
+            return { gamma: effectiveGamma, beta: effectiveBeta };
+        }
+
+        function onDeviceOrientation(event) {
+            if (!motionEnabled) return;
+            if (event.gamma === null || event.beta === null) return;
+
+            orientationRaw.gamma = event.gamma;
+            orientationRaw.beta = event.beta;
+            orientationActive = true;
+
+            // If calibration not set, set it now (only first time after enable)
+            if (orientationCalibration.gamma === 0 && orientationCalibration.beta === 0 &&
+                orientationRaw.gamma !== 0 && orientationRaw.beta !== 0) {
+                orientationCalibration.gamma = orientationRaw.gamma;
+                orientationCalibration.beta = orientationRaw.beta;
+            }
+        }
+
+        function updateOrientationTarget() {
+            if (!motionEnabled || !orientationActive) return;
+
+            const { gamma, beta } = applyOrientationTransform(
+                orientationRaw.gamma - orientationCalibration.gamma,
+                orientationRaw.beta - orientationCalibration.beta
+            );
+
+            const maxAngle = 45;
+            let normX = gamma / maxAngle;
+            let normY = beta / maxAngle;
+            normX = Math.max(-1, Math.min(1, normX));
+            normY = Math.max(-1, Math.min(1, normY));
+
+            // Deadzone
+            if (Math.abs(normX) < 0.08) normX = 0;
+            if (Math.abs(normY) < 0.08) normY = 0;
+
+            orientationTarget.x = normX;
+            orientationTarget.y = normY;
+        }
+
+        function enableMotion() {
+            if (motionEnabled) return;
+            if (typeof DeviceOrientationEvent !== 'undefined') {
+                if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    // iOS 13+ requires permission
+                    DeviceOrientationEvent.requestPermission()
+                        .then(permissionState => {
+                            if (permissionState === 'granted') {
+                                orientationPermissionGranted = true;
+                                startMotionListener();
+                            } else {
+                                alert('Motion permission denied. The tilt effect will not work.');
+                            }
+                        })
+                        .catch(console.error);
+                } else {
+                    // Android or older iOS, no explicit permission needed
+                    startMotionListener();
+                }
+            } else {
+                alert('Your device does not support orientation events.');
+            }
+        }
+
+        function startMotionListener() {
+            motionEnabled = true;
+            orientationActive = false;
+            orientationCalibration = { gamma: 0, beta: 0 };
+            window.addEventListener('deviceorientation', onDeviceOrientation);
+            motionToggleBtn.classList.add('active');
+            motionLabel.textContent = 'Motion ON';
+            statusIndicator.textContent = '✦ tilt your phone ✦';
+            statusIndicator.classList.add('active');
+            // reset mouse target to zero so motion takes over
+            mouseTarget.x = 0;
+            mouseTarget.y = 0;
+        }
+
+        function disableMotion() {
+            motionEnabled = false;
+            orientationActive = false;
+            window.removeEventListener('deviceorientation', onDeviceOrientation);
+            motionToggleBtn.classList.remove('active');
+            motionLabel.textContent = 'Motion OFF';
+            statusIndicator.textContent = isFollowing ? '✦ now following ✦' : '✦ hover to explore ✦';
+            if (!mouseOnCanvas) statusIndicator.classList.remove('active');
+            orientationCalibration = { gamma: 0, beta: 0 };
+            orientationTarget.x = 0;
+            orientationTarget.y = 0;
+            orientationSmooth.x = 0;
+            orientationSmooth.y = 0;
+        }
+
+        function toggleMotion() {
+            if (motionEnabled) {
+                disableMotion();
+            } else {
+                enableMotion();
+            }
+        }
+
+        motionToggleBtn.addEventListener('click', toggleMotion);
+
+        // Detect if orientation is available and we might need permission (iOS)
+        if (typeof DeviceOrientationEvent !== 'undefined' &&
+            typeof DeviceOrientationEvent.requestPermission === 'function') {
+            // Show the button with "Enable Motion" label; it's already visible
+            motionLabel.textContent = 'Enable Motion';
+        } else if (typeof DeviceOrientationEvent !== 'undefined') {
+            motionLabel.textContent = 'Motion OFF';
+        } else {
+            // No orientation support – hide button or leave but disabled
+            motionToggleBtn.style.opacity = '0.4';
+            motionToggleBtn.style.pointerEvents = 'none';
+            motionLabel.textContent = 'Not Supported';
+        }
+
+        // ─────────────────────────────────────
+        // MOUSE TRACKING
+        // ─────────────────────────────────────
+        function updateMouseNormalized(clientX, clientY) {
+            mouseTarget.x = (clientX / window.innerWidth) * 2 - 1;
+            mouseTarget.y = -(clientY / window.innerHeight) * 2 + 1;
+            mouseNormalized.x = mouseTarget.x;
+            mouseNormalized.y = mouseTarget.y;
+        }
+
+        // ─────────────────────────────────────
+        // EVENT LISTENERS (mouse/touch)
+        // ─────────────────────────────────────
+        window.addEventListener('mousemove', (event) => {
+            if (motionEnabled) return; // motion takes priority
+            updateMouseNormalized(event.clientX, event.clientY);
+            if (!mouseOnCanvas) {
+                mouseOnCanvas = true;
+                statusIndicator.classList.add('active');
+            }
+        });
+
+        window.addEventListener('mouseenter', () => {
+            if (motionEnabled) return;
+            mouseOnCanvas = true;
+            statusIndicator.classList.add('active');
+            vignetteOverlay.style.opacity = '0.7';
+        });
+
+        window.addEventListener('mouseleave', () => {
+            mouseOnCanvas = false;
+            mouseTarget.x = 0;
+            mouseTarget.y = 0;
+            if (!motionEnabled) {
+                statusIndicator.classList.remove('active');
+            }
+            vignetteOverlay.style.opacity = '1';
+        });
+
+        window.addEventListener('touchmove', (event) => {
+            if (motionEnabled) return;
+            if (event.touches.length > 0) {
+                updateMouseNormalized(event.touches[0].clientX, event.touches[0].clientY);
+                if (!mouseOnCanvas) {
+                    mouseOnCanvas = true;
+                    statusIndicator.classList.add('active');
+                }
+            }
+        }, { passive: true });
+
+        window.addEventListener('touchend', () => {
+            if (motionEnabled) return;
+            mouseOnCanvas = false;
+            mouseTarget.x = 0;
+            mouseTarget.y = 0;
+            statusIndicator.classList.remove('active');
+        });
+
+        window.addEventListener('click', (event) => {
+            const nx = (event.clientX / window.innerWidth) * 2 - 1;
+            const ny = -(event.clientY / window.innerHeight) * 2 + 1;
+            const hit = raycastButton(nx, ny);
+            if (hit) {
+                const now = performance.now() * 0.001;
+                if (now - animationState.lastClickTime > 0.5) {
+                    animationState.lastClickTime = now;
+                    const newState = toggleFollow();
+                    triggerCardShake(newState);
+                }
+            }
+        });
+
+        window.addEventListener('touchend', (event) => {
+            if (event.changedTouches.length > 0 && mouseOnCanvas) {
+                const tx = event.changedTouches[0].clientX;
+                const ty = event.changedTouches[0].clientY;
+                const nx = (tx / window.innerWidth) * 2 - 1;
+                const ny = -(ty / window.innerHeight) * 2 + 1;
+                const hit = raycastButton(nx, ny);
+                if (hit) {
+                    const now = performance.now() * 0.001;
+                    if (now - animationState.lastClickTime > 0.5) {
+                        animationState.lastClickTime = now;
+                        const newState = toggleFollow();
+                        triggerCardShake(newState);
+                    }
+                }
+            }
+        });
+
+        let shakeIntensity = 0;
+        let shakeDecay = 0.88;
+        let shakeDuration = 0;
+
+        function triggerCardShake(following) {
+            shakeIntensity = following ? 0.06 : 0.04;
+            shakeDuration = 18;
+            shakeDecay = following ? 0.84 : 0.88;
+        }
+
+        window.addEventListener('keydown', (event) => {
+            switch (event.key.toLowerCase()) {
+                case 'f':
+                    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+                        const now = performance.now() * 0.001;
+                        if (now - animationState.lastClickTime > 0.5) {
+                            animationState.lastClickTime = now;
+                            const newState = toggleFollow();
+                            triggerCardShake(newState);
+                        }
+                    }
+                    break;
+                case 'r':
+                    animationState.targetTiltX = 0;
+                    animationState.targetTiltY = 0;
+                    animationState.targetShiftX = 0;
+                    animationState.targetShiftY = 0;
+                    mouseTarget.x = 0;
+                    mouseTarget.y = 0;
+                    mouseSmooth.x = 0;
+                    mouseSmooth.y = 0;
+                    orientationTarget.x = 0;
+                    orientationTarget.y = 0;
+                    orientationSmooth.x = 0;
+                    orientationSmooth.y = 0;
+                    break;
+                case 'h':
+                    shadowCameraHelperVisible = !shadowCameraHelperVisible;
+                    console.log(
+                        shadowCameraHelperVisible ?
+                        'Shadow camera helper: ON' :
+                        'Shadow camera helper: OFF'
+                    );
+                    break;
+                default:
+                    break;
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        window.addEventListener('orientationchange', () => {
+            setTimeout(() => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                if (motionEnabled) {
+                    // reset calibration when screen rotates to avoid jumps
+                    orientationCalibration.gamma = orientationRaw.gamma;
+                    orientationCalibration.beta = orientationRaw.beta;
+                }
+            }, 300);
+        });
+
+        // ─────────────────────────────────────
+        // ANIMATION LOOP
+        // ─────────────────────────────────────
+        const clock = new THREE.Clock();
+
+        function animate(timestamp) {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.1);
+            animationState.time += dt;
+
+            // Update orientation target if motion enabled
+            if (motionEnabled) {
+                updateOrientationTarget();
+                // Use orientation target as primary input (ignoring mouse)
+                mouseTarget.x = orientationTarget.x;
+                mouseTarget.y = orientationTarget.y;
+                // fake mouseOnCanvas for vignette
+                if (orientationActive) mouseOnCanvas = true;
+                else mouseOnCanvas = false;
+            }
+
+            const smoothFactor = 1 - Math.exp(-8 * dt);
+            mouseSmooth.x += (mouseTarget.x - mouseSmooth.x) * smoothFactor;
+            mouseSmooth.y += (mouseTarget.y - mouseSmooth.y) * smoothFactor;
+
+            animationState.targetHoverBoost = mouseOnCanvas ? 1 : 0;
+            animationState.cardHoverBoost +=
+                (animationState.targetHoverBoost - animationState.cardHoverBoost) * smoothFactor;
+
+            const maxTilt = 0.35;
+            animationState.targetTiltY = mouseSmooth.x * maxTilt;
+            animationState.targetTiltX = -mouseSmooth.y * maxTilt;
+            animationState.targetShiftX = mouseSmooth.x * 0.55;
+            animationState.targetShiftY = mouseSmooth.y * 0.3;
+
+            const tiltSmooth = 1 - Math.exp(-5.5 * dt);
+            animationState.tiltAmountX +=
+                (animationState.targetTiltX - animationState.tiltAmountX) * tiltSmooth;
+            animationState.tiltAmountY +=
+                (animationState.targetTiltY - animationState.tiltAmountY) * tiltSmooth;
+            animationState.shiftX +=
+                (animationState.targetShiftX - animationState.shiftX) * tiltSmooth;
+            animationState.shiftY +=
+                (animationState.targetShiftY - animationState.shiftY) * tiltSmooth;
+
+            // Shake
+            if (shakeDuration > 0) {
+                shakeIntensity *= shakeDecay;
+                shakeDuration--;
+                if (shakeDuration <= 0) shakeIntensity = 0;
+            }
+            const shakeX = (Math.random() - 0.5) * shakeIntensity * 2;
+            const shakeY = (Math.random() - 0.5) * shakeIntensity * 2;
+            const shakeZ = (Math.random() - 0.5) * shakeIntensity * 2;
+
+            const baseY = 1.7;
+            cardGroup.position.x = animationState.shiftX + shakeX;
+            cardGroup.position.y = baseY + shakeY;
+            cardGroup.position.z = shakeZ;
+
+            cardGroup.rotation.x = animationState.tiltAmountX;
+            cardGroup.rotation.y = animationState.tiltAmountY;
+            cardGroup.rotation.z = 0;
+            cardGroup.rotation.z += mouseSmooth.x * mouseSmooth.y * 0.06;
+
+            // POP‑OUT PARALLAX
+            const contentShiftFactor = 0.25;
+            const buttonShiftFactor = 0.55;
+            contentPlane.position.x = animationState.tiltAmountY * contentShiftFactor;
+            contentPlane.position.y = -animationState.tiltAmountX * contentShiftFactor;
+            buttonPlane.position.x = animationState.tiltAmountY * buttonShiftFactor;
+            buttonPlane.position.y = -animationState.tiltAmountX * buttonShiftFactor;
+            bgPlane.position.x = 0;
+            bgPlane.position.y = 0;
+
+            // Dust
+            const dustPos = dustParticles.geometry.attributes.position.array;
+            for (let i = 0; i < dustParticlesCount; i++) {
+                dustPos[i * 3 + 1] += Math.sin(animationState.time * 0.7 + i) * dt * 0.12;
+                dustPos[i * 3] += Math.cos(animationState.time * 0.5 + i * 0.7) * dt * 0.08;
+                if (dustPos[i * 3 + 1] > 5.5) dustPos[i * 3 + 1] = 0.2;
+                if (dustPos[i * 3 + 1] < -0.3) dustPos[i * 3 + 1] = 5.2;
+                if (Math.abs(dustPos[i * 3]) > 7.5) dustPos[i * 3] *= -0.95;
+            }
+            dustParticles.geometry.attributes.position.needsUpdate = true;
+
+            const lightOffsetX = animationState.shiftX * 0.6;
+            const lightOffsetY = animationState.shiftY * 0.4;
+            directionalLight.position.x = 5 + lightOffsetX;
+            directionalLight.position.y = 10 + lightOffsetY;
+
+            renderer.render(scene, camera);
+
+            if (mouseOnCanvas) {
+                const vignetteOpacity = 0.55 + Math.abs(mouseSmooth.x) * 0.15 + Math.abs(mouseSmooth.y) * 0.1;
+                vignetteOverlay.style.opacity = Math.min(vignetteOpacity, 0.8).toString();
+            }
+        }
+
+        function init() {
+            updateStatusIndicator();
+            console.log('%c🪩 Glassmorphism 3D Card Ready %c| %cTilt & parallax',
+                'color:#aaccff;font-size:1.1em;', '', 'color:#aaa;');
+            console.log('%c   Toggle Motion with button (top right)', 'color:#888;');
+            requestAnimationFrame(animate);
+        }
+
+        init();
+
+        if (typeof window !== 'undefined') {
+            window.__cardDebug = {
+                cardGroup,
+                buttonPlane,
+                contentPlane,
+                bgPlane,
+                isFollowing,
+                toggleFollow,
+                animationState,
+                motionEnabled,
+                enableMotion,
+                disableMotion,
+                scene,
+                camera,
+                renderer,
+                directionalLight,
+                groundPlane,
+                getCardWorldPos: () => {
+                    const p = new THREE.Vector3();
+                    cardGroup.getWorldPosition(p);
+                    return p;
+                },
+                resetAll: () => {
+                    animationState.targetTiltX = 0;
+                    animationState.targetTiltY = 0;
+                    animationState.targetShiftX = 0;
+                    animationState.targetShiftY = 0;
+                    animationState.tiltAmountX = 0;
+                    animationState.tiltAmountY = 0;
+                    animationState.shiftX = 0;
+                    animationState.shiftY = 0;
+                    mouseTarget.x = 0;
+                    mouseTarget.y = 0;
+                    mouseSmooth.x = 0;
+                    mouseSmooth.y = 0;
+                    orientationTarget.x = 0;
+                    orientationTarget.y = 0;
+                    orientationSmooth.x = 0;
+                    orientationSmooth.y = 0;
+                    shakeIntensity = 0;
+                    shakeDuration = 0;
+                    cardGroup.position.set(0, 1.7, 0);
+                    cardGroup.rotation.set(0, 0, 0);
+                    bgPlane.position.set(0, 0, 0);
+                    contentPlane.position.set(0, 0, 0.15);
+                    buttonPlane.position.set(0, 0, 0.3);
+                    console.log('✅ Card reset');
+                },
+                help: () => console.log('%c🪩 Debug: __cardDebug.toggleFollow() | resetAll() | enableMotion()',
+                    'color:#aaccff;')
+            };
+            console.log('%c💡 __cardDebug.help() for commands', 'color:#888;');
+        }
+    </script>
+</body>
+</html>
